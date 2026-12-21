@@ -1,0 +1,38 @@
+name: Build mod
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -o level-border-source.zip
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.2'
+      - name: Build
+        run: gradle build --no-daemon --stacktrace
+      - name: Test server start
+        run: |
+          mkdir -p run
+          echo "eula=true" > run/eula.txt
+          LBC_SMOKE=1 timeout 600 gradle runServer --no-daemon --args=nogui 2>&1 | tee server.log
+          grep -q "LBC SMOKE OK" server.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: level-border-jar
+          path: build/libs/level-border-1.0.0.jar
+      - name: Diagnose (only if something failed)
+        if: failure()
+        run: |
+          JAR=$(find ~/.gradle .gradle -name '*.jar' -path '*minecraft*' -exec sh -c 'unzip -l "$1" | grep -q net/minecraft/server/level/ServerLevel.class && echo "$1"' _ {} \; | head -1)
+          echo "JAR=$JAR"
+          for c in world.level.NaturalSpawner server.level.ServerLevel server.level.ServerChunkCache server.level.ChunkMap server.network.ServerGamePacketListenerImpl; do
+            echo "== $c"
+            javap -c -p -classpath "$JAR" net.minecraft.$c | awk '/^  [^ ].*\(/{m=$0} /WorldBorder.isWithinBounds/{print m; print $0}'
+          done
+ 
